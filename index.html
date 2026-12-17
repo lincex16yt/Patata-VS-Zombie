@@ -106,6 +106,7 @@ button:focus-visible{outline:2px solid var(--fg);outline-offset:3px}
     <div class="keys" id="ck"></div>
     <input id="nome" class="solo" maxlength="14" placeholder="Il tuo nome" aria-label="Il tuo nome">
     <p id="online" class="solo" role="status"></p>
+    <label style="pointer-events:auto;display:flex;gap:10px;align-items:center;justify-content:center;font-weight:600"><input type="checkbox" id="pvp" style="width:22px;height:22px">PvP: colpisci chi l'ha attivato</label>
     <button id="go">Gioca</button>
   </div>
 </div>
@@ -589,6 +590,10 @@ function shoot(){
     for(const k of crates)if(k.h>1.2){const u=rayBox(P.x,P.z,dx,dz,k);if(u<t){t=u;wall=true}}
     for(const z of zombies){if(z.hp<=0||z.emerge>0)continue;const rx=z.x-P.x,rz=z.z-P.z,u=rx*dx+rz*dz;
       if(u>0&&u<t&&Math.abs(rx*dz-rz*dx)<(z.big?.7:.45)){t=u;hit=z;wall=false}}
+    let preso=null;
+    if(MP.pvp)for(const o of MP.others.values()){if(!o.pvp||Math.abs(o.y-P.y)>1.5)continue;const rx=o.x-P.x,rz=o.z-P.z,u=rx*dx+rz*dz;
+      if(u>0&&u<t&&Math.abs(rx*dz-rz*dx)<.65){t=u;preso=o;hit=null;wall=false}}
+    if(preso){hitT=.14;MP.colpi['u'+preso.id]=(MP.colpi['u'+preso.id]||0)+1;burst(preso.x,1,preso.z,2)}
     const ex=P.x+dx*t,ez=P.z+dz*t;
     tracer(mx,my,mz,ex,ez);
     if(w.boom){burst(ex,.8,ez,24);impact(ex,.8,ez,10,dx,dz);beep(120,40,.4,'sawtooth',.08);
@@ -943,6 +948,10 @@ const MP={room:null,me:null,host:false,since:0,dmg:{},last:new Map(),others:new 
 try{MP.name=localStorage.getItem('patata-nome')||''}catch(e){}
 const nome=$('nome');nome.value=MP.name;
 nome.oninput=()=>{MP.name=nome.value.slice(0,14);try{localStorage.setItem('patata-nome',MP.name)}catch(e){}};
+MP.colpi={};MP.ricevuti=new Map();MP.pallottole=0;
+try{MP.pvp=localStorage.getItem('patata-pvp')==='1'}catch(e){}
+$('pvp').checked=!!MP.pvp;
+$('pvp').onchange=e=>{MP.pvp=e.target.checked;try{localStorage.setItem('patata-pvp',MP.pvp?'1':'0')}catch(_){}};
 const peers=()=>MP.room?MP.room.peers().filter(p=>p.kind==='viewer'):[];
 const alive=()=>peers().filter(p=>!p.sameTab&&p.presence.on);
 const hostPeer=()=>alive().filter(p=>p.presence.h).sort((a,b)=>a.peer<b.peer?-1:1)[0];
@@ -951,7 +960,7 @@ function online(){
   $('online').textContent=!MP.room?'Mi collego al server multiplayer…':n===0?'Nessuno in partita: inizia tu.':n===1?'1 giocatore in partita':n+' giocatori in partita';
   if(MP.room)$('online').textContent+=' · server '+MP.server+'/2';
 }
-function mpStart(){MP.since=performance.now();MP.host=false;MP.dmg={};MP.zs=''}
+function mpStart(){MP.since=performance.now();MP.host=false;MP.dmg={};MP.zs='';MP.colpi={};MP.pallottole=0}
 function label(text){
   const t=canvasTex(256,64,g=>{g.font='bold 32px sans-serif';g.textAlign='center';g.lineWidth=7;g.strokeStyle='#4a2f0d';g.strokeText(text,128,43);g.fillStyle='#fff';g.fillText(text,128,43)});
   const s=new THREE.Sprite(new THREE.SpriteMaterial({map:t,depthTest:false,transparent:true}));s.scale.set(2,.5,1);return s;
@@ -977,7 +986,13 @@ function mpUpdate(dt){
     const name=String(q.n||'Patatina').slice(0,14);let o=MP.others.get(p.peer);
     if(o&&o.name!==name){scene.remove(o.g);o=null}
     if(!o){o=makeOther(name);MP.others.set(p.peer,o)}
-    seen.add(p.peer);
+    seen.add(p.peer);o.id=p.peer;o.pvp=!!q.v;
+    const io=peers().find(x=>x.sameTab),v=io?+((q.p||{})['u'+io.peer])||0:0,prima=MP.ricevuti.get(p.peer);MP.ricevuti.set(p.peer,v);
+    if(prima!==undefined&&v>prima&&MP.pvp&&q.v&&state==='play'&&P.inv<=0){
+      MP.pallottole+=Math.min(v-prima,10);
+      if(MP.pallottole>=5){MP.pallottole=0;P.lives--;toast(P.lives>0?'Colpito da '+name:'Eliminato da '+name);beep(220,60,.3,'sawtooth',.06);hud();
+        const fl=$('flash');fl.classList.add('on');setTimeout(()=>fl.classList.remove('on'),60);if(P.lives<=0)endGame()}
+    }
     if(o.fresh){o.x=q.x;o.y=q.y;o.z=q.pz;o.h=q.a;o.fresh=false}
     const vx=q.x-o.x,vz=q.pz-o.z,mv=Math.min(1,Math.hypot(vx,vz)*3);
     o.x+=vx*k;o.y+=(q.y-o.y)*k;o.z+=vz*k;o.h+=Math.atan2(Math.sin(q.a-o.h),Math.cos(q.a-o.h))*k;
@@ -1021,7 +1036,7 @@ function mpSend(){
   if(!MP.room)return;
   const on=state==='play'&&!document.hidden,r=v=>Math.round(v*100)/100;
   MP.room.presence({on,h:on&&MP.host,n:MP.name||'Patatina',x:r(P.x),y:r(P.y),pz:r(P.z),z:on&&MP.host?zombies.map(z=>[z.id,Math.round(z.x*10),Math.round(z.z*10),Math.round(z.hp*10),z.big?1:0].join(',')).join(';'):null,
-    a:r(P.heading),f:on&&(mouseDown||touchFire||!!keys.KeyF)&&ammo[2]>0,d:MP.dmg,w:wave,k:kills}).catch(()=>{});
+    a:r(P.heading),f:on&&(mouseDown||touchFire||!!keys.KeyF)&&ammo[2]>0,d:MP.dmg,v:!!MP.pvp,p:MP.colpi,w:wave,k:kills}).catch(()=>{});
 }
 // stanza via MQTT su due server pubblici insieme: se uno è bloccato resta l'altro
 if(window.mqtt){
