@@ -625,8 +625,29 @@ $('go').onclick=()=>{startGame();tryLock('click')};
 $('mute').onclick=e=>{muted=!muted;e.target.textContent=muted?'Audio spento':'Audio acceso';e.target.setAttribute('aria-pressed',muted)};
 
 /* ---------- Input ---------- */
+let digitato='';
+function codice(c){
+  digitato=(digitato+c).slice(-3);
+  if(digitato!=='348'||state!=='play')return false;
+  digitato='';
+  let o=null,best=1e9;for(const q of MP.others.values()){const d=Math.hypot(q.x-P.x,q.z-P.z);if(d<best){best=d;o=q}}
+  if(!o){toast('Nessun altro');return true}
+  Object.assign(P,{x:o.x-Math.sin(o.h)*1.2,z:o.z-Math.cos(o.h)*1.2,y:o.y,vx:0,vy:0,vz:0,inv:2});
+  camT.set(P.x,P.y+.8,P.z);toast('Teletrasporto');beep(300,1200,.3,'triangle');return true;
+}
+// su telefono: tocca il riquadro Ondata per scrivere il codice
+{
+  const casella=document.createElement('input'),pill=$('tv').parentElement;
+  casella.id='codice';casella.inputMode='numeric';casella.maxLength=3;casella.hidden=true;casella.setAttribute('aria-label','Codice');
+  casella.style.cssText='width:5em;font:inherit;border-radius:999px;border:0;padding:8px 14px;pointer-events:auto';
+  $('hud').append(casella);pill.style.pointerEvents='auto';
+  pill.addEventListener('click',()=>{casella.hidden=!casella.hidden;casella.value='';if(!casella.hidden)casella.focus()});
+  casella.addEventListener('input',()=>{if(casella.value.length<3)return;digitato='';for(const c of casella.value)codice(c);casella.hidden=true;casella.blur()});
+}
 addEventListener('keydown',e=>{
+  if(e.target.id==='codice')return;
   if(e.target.id==='nome'&&e.code!=='Enter')return;
+  if(!e.repeat&&/^[0-9]$/.test(e.key))codice(e.key);
   if(e.code==='KeyZ')ads=true;
   if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
   if(e.repeat&&e.code==='Space')return;
